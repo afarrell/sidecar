@@ -25,9 +25,44 @@ type ProjectsConfig struct {
 
 // ProjectConfig represents a single project in the project switcher.
 type ProjectConfig struct {
-	Name  string       `json:"name"`            // display name for the project
-	Path  string       `json:"path"`            // absolute path to project root (supports ~ expansion)
-	Theme *ThemeConfig `json:"theme,omitempty"` // per-project theme (nil = use global)
+	Name   string        `json:"name"`             // display name for the project
+	Path   string        `json:"path"`             // absolute path to project root (supports ~ expansion)
+	Theme  *ThemeConfig  `json:"theme,omitempty"`  // per-project theme (nil = use global)
+	Remote *RemoteConfig `json:"remote,omitempty"` // remote execution config (nil = local)
+}
+
+// RemoteConfig configures remote execution for a project.
+type RemoteConfig struct {
+	Host    string `json:"host"`
+	User    string `json:"user,omitempty"`
+	Port    int    `json:"port,omitempty"`
+	UseMosh bool   `json:"useMosh,omitempty"`
+}
+
+// SSHTarget returns user@host or just host.
+func (r *RemoteConfig) SSHTarget() string {
+	if r.User != "" {
+		return r.User + "@" + r.Host
+	}
+	return r.Host
+}
+
+// EffectivePort returns the port, defaulting to 22.
+func (r *RemoteConfig) EffectivePort() int {
+	if r.Port == 0 {
+		return 22
+	}
+	return r.Port
+}
+
+// FindProject returns the project config matching the given path, or nil.
+func (p *ProjectsConfig) FindProject(path string) *ProjectConfig {
+	for i := range p.List {
+		if p.List[i].Path == path {
+			return &p.List[i]
+		}
+	}
+	return nil
 }
 
 // PluginsConfig holds per-plugin configuration.

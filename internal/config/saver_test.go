@@ -71,6 +71,58 @@ func TestSave_PreservesUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestSave_RemoteConfigRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+
+	SetTestConfigPath(path)
+	defer ResetTestConfigPath()
+
+	cfg := Default()
+	cfg.Projects.List = []ProjectConfig{
+		{
+			Name: "Remote Project",
+			Path: "/home/user/project",
+			Remote: &RemoteConfig{
+				Host:    "dev.example.com",
+				User:    "deploy",
+				Port:    2222,
+				UseMosh: true,
+			},
+		},
+	}
+
+	if err := Save(cfg); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	loaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom failed: %v", err)
+	}
+
+	if len(loaded.Projects.List) != 1 {
+		t.Fatalf("got %d projects, want 1", len(loaded.Projects.List))
+	}
+
+	r := loaded.Projects.List[0].Remote
+	if r == nil {
+		t.Fatal("Remote should not be nil after round-trip")
+	}
+	if r.Host != "dev.example.com" {
+		t.Errorf("Host = %q, want 'dev.example.com'", r.Host)
+	}
+	if r.User != "deploy" {
+		t.Errorf("User = %q, want 'deploy'", r.User)
+	}
+	if r.Port != 2222 {
+		t.Errorf("Port = %d, want 2222", r.Port)
+	}
+	if !r.UseMosh {
+		t.Error("UseMosh should be true")
+	}
+}
+
 func TestSave_WorksWithNoExistingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")

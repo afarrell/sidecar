@@ -265,7 +265,7 @@ func (p *Plugin) startMergeWorkflow(wt *Worktree) tea.Cmd {
 // proceedToMergeWorkflow initializes the actual merge workflow (after commit check passes).
 func (p *Plugin) proceedToMergeWorkflow(wt *Worktree) tea.Cmd {
 	// Capture current branch in main repo for pull option later
-	currentBranch, _ := getCurrentBranch(p.ctx.WorkDir)
+	currentBranch, _ := getCurrentBranch(p.ctx.GetExecutor(), p.ctx.WorkDir)
 
 	// Initialize merge state
 	p.mergeState = &MergeWorkflowState{
@@ -278,7 +278,7 @@ func (p *Plugin) proceedToMergeWorkflow(wt *Worktree) tea.Cmd {
 		CurrentBranch:    currentBranch,
 	}
 	p.mergeState.StepStatus[MergeStepReviewDiff] = "running"
-	p.mergeState.TargetBranch = resolveBaseBranch(wt)
+	p.mergeState.TargetBranch = resolveBaseBranch(p.ctx.GetExecutor(), wt)
 
 	p.viewMode = ViewModeMerge
 
@@ -288,10 +288,11 @@ func (p *Plugin) proceedToMergeWorkflow(wt *Worktree) tea.Cmd {
 
 // loadMergeDiff loads the diff file summary for the merge workflow.
 func (p *Plugin) loadMergeDiff(wt *Worktree) tea.Cmd {
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
-		baseBranch := resolveBaseBranch(wt)
+		baseBranch := resolveBaseBranch(executor, wt)
 
-		stat, err := getDiffStatFromBase(wt.Path, baseBranch)
+		stat, err := getDiffStatFromBase(executor, wt.Path, baseBranch)
 		if err != nil {
 			return MergeStepCompleteMsg{
 				WorkspaceName: wt.Name,
@@ -322,7 +323,7 @@ func truncateDiff(diff string, maxLines int) string {
 // pushForMerge pushes the branch for the merge workflow.
 func (p *Plugin) pushForMerge(wt *Worktree) tea.Cmd {
 	return func() tea.Msg {
-		err := doPush(wt.Path, wt.Branch, false, true)
+		err := doPush(p.ctx.GetExecutor(), wt.Path, wt.Branch, false, true)
 		return MergeStepCompleteMsg{
 			WorkspaceName: wt.Name,
 			Step:         MergeStepPush,
@@ -445,14 +446,15 @@ func (p *Plugin) checkPRMerged(wt *Worktree) tea.Cmd {
 
 // performDirectMerge merges the branch directly to base without creating a PR.
 func (p *Plugin) performDirectMerge(wt *Worktree, targetBranch string) tea.Cmd {
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
 		baseBranch := targetBranch
 		workDir := p.ctx.WorkDir
 		branch := wt.Branch
 
 		// 1. Fetch latest from origin
-		fetchCmd := exec.Command("git", "fetch", "origin", baseBranch)
-		fetchCmd.Dir = workDir
+		fetchCmd := executor.Command("git", "fetch", "origin", baseBranch)
+		fetchCmd.SetDir(workDir)
 		if output, err := fetchCmd.CombinedOutput(); err != nil {
 			return DirectMergeDoneMsg{
 				WorkspaceName: wt.Name,
@@ -462,8 +464,8 @@ func (p *Plugin) performDirectMerge(wt *Worktree, targetBranch string) tea.Cmd {
 		}
 
 		// 2. Checkout base branch
-		checkoutCmd := exec.Command("git", "checkout", baseBranch)
-		checkoutCmd.Dir = workDir
+		checkoutCmd := executor.Command("git", "checkout", baseBranch)
+		checkoutCmd.SetDir(workDir)
 		if output, err := checkoutCmd.CombinedOutput(); err != nil {
 			return DirectMergeDoneMsg{
 				WorkspaceName: wt.Name,
@@ -473,8 +475,8 @@ func (p *Plugin) performDirectMerge(wt *Worktree, targetBranch string) tea.Cmd {
 		}
 
 		// 3. Pull latest
-		pullCmd := exec.Command("git", "pull", "origin", baseBranch)
-		pullCmd.Dir = workDir
+		pullCmd := executor.Command("git", "pull", "origin", baseBranch)
+		pullCmd.SetDir(workDir)
 		if output, err := pullCmd.CombinedOutput(); err != nil {
 			return DirectMergeDoneMsg{
 				WorkspaceName: wt.Name,
@@ -485,8 +487,8 @@ func (p *Plugin) performDirectMerge(wt *Worktree, targetBranch string) tea.Cmd {
 
 		// 4. Merge the worktree branch
 		mergeMsg := fmt.Sprintf("Merge branch '%s'", branch)
-		mergeCmd := exec.Command("git", "merge", branch, "--no-ff", "-m", mergeMsg)
-		mergeCmd.Dir = workDir
+		mergeCmd := executor.Command("git", "merge", branch, "--no-ff", "-m", mergeMsg)
+		mergeCmd.SetDir(workDir)
 		if output, err := mergeCmd.CombinedOutput(); err != nil {
 			return DirectMergeDoneMsg{
 				WorkspaceName: wt.Name,
@@ -496,8 +498,8 @@ func (p *Plugin) performDirectMerge(wt *Worktree, targetBranch string) tea.Cmd {
 		}
 
 		// 5. Push the merge
-		pushCmd := exec.Command("git", "push", "origin", baseBranch)
-		pushCmd.Dir = workDir
+		pushCmd := executor.Command("git", "push", "origin", baseBranch)
+		pushCmd.SetDir(workDir)
 		if output, err := pushCmd.CombinedOutput(); err != nil {
 			return DirectMergeDoneMsg{
 				WorkspaceName: wt.Name,
@@ -525,14 +527,15 @@ func (p *Plugin) pullAfterMerge(wt *Worktree, branch string, currentBranch strin
 		mainPath = p.ctx.WorkDir // fallback if not in worktree context
 	}
 
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
 		workDir := mainPath
 
 		if currentBranch == branch {
 			// Currently on the base branch - use pull --ff-only for safety
 			// This will fail if there are local changes or divergent commits
-			pullCmd := exec.Command("git", "pull", "--ff-only", "origin", branch)
-			pullCmd.Dir = workDir
+			pullCmd := executor.Command("git", "pull", "--ff-only", "origin", branch)
+			pullCmd.SetDir(workDir)
 			if output, err := pullCmd.CombinedOutput(); err != nil {
 				return PullAfterMergeMsg{
 					WorkspaceName: wt.Name,
@@ -543,8 +546,8 @@ func (p *Plugin) pullAfterMerge(wt *Worktree, branch string, currentBranch strin
 			}
 		} else {
 			// Not on base branch - fetch then update-ref (won't affect working tree)
-			fetchCmd := exec.Command("git", "fetch", "origin", branch)
-			fetchCmd.Dir = workDir
+			fetchCmd := executor.Command("git", "fetch", "origin", branch)
+			fetchCmd.SetDir(workDir)
 			if output, err := fetchCmd.CombinedOutput(); err != nil {
 				return PullAfterMergeMsg{
 					WorkspaceName: wt.Name,
@@ -554,8 +557,8 @@ func (p *Plugin) pullAfterMerge(wt *Worktree, branch string, currentBranch strin
 				}
 			}
 
-			updateCmd := exec.Command("git", "update-ref", "refs/heads/"+branch, "origin/"+branch)
-			updateCmd.Dir = workDir
+			updateCmd := executor.Command("git", "update-ref", "refs/heads/"+branch, "origin/"+branch)
+			updateCmd.SetDir(workDir)
 			if output, err := updateCmd.CombinedOutput(); err != nil {
 				return PullAfterMergeMsg{
 					WorkspaceName: wt.Name,
@@ -675,9 +678,10 @@ func (p *Plugin) executeRebaseResolution() tea.Cmd {
 	workDir := p.ctx.WorkDir
 	wtName := p.mergeState.Worktree.Name
 
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
-		cmd := exec.Command("git", "pull", "--rebase", "origin", branch)
-		cmd.Dir = workDir
+		cmd := executor.Command("git", "pull", "--rebase", "origin", branch)
+		cmd.SetDir(workDir)
 		output, err := cmd.CombinedOutput()
 
 		if err != nil {
@@ -707,9 +711,10 @@ func (p *Plugin) executeMergeResolution() tea.Cmd {
 	workDir := p.ctx.WorkDir
 	wtName := p.mergeState.Worktree.Name
 
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
-		cmd := exec.Command("git", "pull", "origin", branch)
-		cmd.Dir = workDir
+		cmd := executor.Command("git", "pull", "origin", branch)
+		cmd.SetDir(workDir)
 		output, err := cmd.CombinedOutput()
 
 		if err != nil {
@@ -731,13 +736,14 @@ func (p *Plugin) executeMergeResolution() tea.Cmd {
 
 // deleteRemoteBranch deletes the remote branch from origin.
 func (p *Plugin) deleteRemoteBranch(wt *Worktree) tea.Cmd {
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
 		branch := wt.Branch
 		name := wt.Name
 
 		// Delete remote branch: git push origin --delete <branch>
-		cmd := exec.Command("git", "push", "origin", "--delete", branch)
-		cmd.Dir = p.ctx.WorkDir
+		cmd := executor.Command("git", "push", "origin", "--delete", branch)
+		cmd.SetDir(p.ctx.WorkDir)
 		output, err := cmd.CombinedOutput()
 
 		if err != nil {
@@ -778,13 +784,13 @@ func (p *Plugin) performSelectedCleanup(wt *Worktree, state *MergeWorkflowState)
 		branch := wt.Branch
 
 		// Stop agent if running and clean up tracking (always do this)
-		_ = exec.Command("tmux", "kill-session", "-t", sessionName).Run()
+		_ = p.ctx.GetExecutor().Command("tmux", "kill-session", "-t", sessionName).Run()
 		delete(p.managedSessions, sessionName)
 		globalPaneCache.remove(sessionName)
 
 		// Delete local worktree if selected
 		if state.DeleteLocalWorktree {
-			if err := doDeleteWorktree(p.ctx.WorkDir, path, false); err != nil {
+			if err := doDeleteWorktree(p.ctx.GetExecutor(), p.ctx.WorkDir, path, false); err != nil {
 				results.Errors = append(results.Errors, fmt.Sprintf("Workspace: %v", err))
 			} else {
 				results.LocalWorktreeDeleted = true
@@ -793,12 +799,13 @@ func (p *Plugin) performSelectedCleanup(wt *Worktree, state *MergeWorkflowState)
 
 		// Delete local branch if selected
 		if state.DeleteLocalBranch {
-			cmd := exec.Command("git", "branch", "-d", branch)
-			cmd.Dir = p.ctx.WorkDir
+			executor := p.ctx.GetExecutor()
+			cmd := executor.Command("git", "branch", "-d", branch)
+			cmd.SetDir(p.ctx.WorkDir)
 			if _, err := cmd.CombinedOutput(); err != nil {
 				// Try force delete if safe delete fails
-				cmd = exec.Command("git", "branch", "-D", branch)
-				cmd.Dir = p.ctx.WorkDir
+				cmd = executor.Command("git", "branch", "-D", branch)
+				cmd.SetDir(p.ctx.WorkDir)
 				if output, err := cmd.CombinedOutput(); err != nil {
 					results.Errors = append(results.Errors,
 						fmt.Sprintf("Branch: %s", strings.TrimSpace(string(output))))
@@ -834,9 +841,10 @@ type LocalBranchesMsg struct {
 
 // loadLocalBranches fetches local branch names for the target branch picker.
 func (p *Plugin) loadLocalBranches(wt *Worktree) tea.Cmd {
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
-		cmd := exec.Command("git", "branch", "--list", "--format=%(refname:short)")
-		cmd.Dir = wt.Path
+		cmd := executor.Command("git", "branch", "--list", "--format=%(refname:short)")
+		cmd.SetDir(wt.Path)
 		output, err := cmd.Output()
 		if err != nil {
 			return LocalBranchesMsg{Err: err}

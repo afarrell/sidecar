@@ -15,6 +15,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/marcus/sidecar/internal/features"
+	"github.com/marcus/sidecar/internal/remote"
 )
 
 // paneCacheEntry holds cached capture output with timestamp
@@ -338,11 +339,13 @@ func (p *Plugin) StartAgent(wt *Worktree, agentType AgentType) tea.Cmd {
 	return func() tea.Msg {
 		sessionName := tmuxSessionPrefix + sanitizeName(wt.Name)
 
+		executor := p.ctx.GetExecutor()
+
 		// Check if session already exists
-		checkCmd := exec.Command("tmux", "has-session", "-t", sessionName)
+		checkCmd := executor.Command("tmux", "has-session", "-t", sessionName)
 		if checkCmd.Run() == nil {
 			// Session exists - reconnect to it instead of failing
-			paneID := getPaneID(sessionName)
+			paneID := getPaneID(executor, sessionName)
 			return AgentStartedMsg{
 				Epoch:         epoch,
 				WorkspaceName: wt.Name,
@@ -361,29 +364,29 @@ func (p *Plugin) StartAgent(wt *Worktree, agentType AgentType) tea.Cmd {
 			"-c", wt.Path, // Working directory
 		}
 
-		cmd := exec.Command("tmux", args...)
+		cmd := executor.Command("tmux", args...)
 		if err := cmd.Run(); err != nil {
 			return AgentStartedMsg{Epoch: epoch, Err: fmt.Errorf("create session: %w", err)}
 		}
 
 		// Set history limit for scrollback capture
-		_ = exec.Command("tmux", "set-option", "-t", sessionName, "history-limit",
+		_ = executor.Command("tmux", "set-option", "-t", sessionName, "history-limit",
 			strconv.Itoa(tmuxHistoryLimit)).Run()
 
 		// Set TD_SESSION_ID environment variable for td session tracking
 		envCmd := fmt.Sprintf("export TD_SESSION_ID=%s", shellQuote(sessionName))
-		_ = exec.Command("tmux", "send-keys", "-t", sessionName, envCmd, "Enter").Run()
+		_ = executor.Command("tmux", "send-keys", "-t", sessionName, envCmd, "Enter").Run()
 
 		// Apply environment isolation to prevent conflicts (GOWORK, etc.)
 		envOverrides := BuildEnvOverrides(p.ctx.WorkDir)
 		if envCmd := GenerateSingleEnvCommand(envOverrides); envCmd != "" {
-			_ = exec.Command("tmux", "send-keys", "-t", sessionName, envCmd, "Enter").Run()
+			_ = executor.Command("tmux", "send-keys", "-t", sessionName, envCmd, "Enter").Run()
 		}
 
 		// If worktree has a linked task, start it in td
 		if wt.TaskID != "" {
 			tdStartCmd := fmt.Sprintf("td start %s", wt.TaskID)
-			_ = exec.Command("tmux", "send-keys", "-t", sessionName, tdStartCmd, "Enter").Run()
+			_ = executor.Command("tmux", "send-keys", "-t", sessionName, tdStartCmd, "Enter").Run()
 		}
 
 		// Small delay to ensure env is set
@@ -393,15 +396,15 @@ func (p *Plugin) StartAgent(wt *Worktree, agentType AgentType) tea.Cmd {
 		agentCmd := p.getAgentCommandWithContext(agentType, wt)
 
 		// Send the agent command to start it
-		sendCmd := exec.Command("tmux", "send-keys", "-t", sessionName, agentCmd, "Enter")
+		sendCmd := executor.Command("tmux", "send-keys", "-t", sessionName, agentCmd, "Enter")
 		if err := sendCmd.Run(); err != nil {
 			// Try to kill the session if we failed to start the agent
-			_ = exec.Command("tmux", "kill-session", "-t", sessionName).Run()
+			_ = executor.Command("tmux", "kill-session", "-t", sessionName).Run()
 			return AgentStartedMsg{Epoch: epoch, Err: fmt.Errorf("start agent: %w", err)}
 		}
 
 		// Capture pane ID for interactive mode support
-		paneID := getPaneID(sessionName)
+		paneID := getPaneID(executor, sessionName)
 
 		return AgentStartedMsg{
 			Epoch:         epoch,
@@ -517,8 +520,17 @@ rm -f %q
 `, shellSetup, baseCmd, prompt, launcherFile)
 	}
 
-	if err := os.WriteFile(launcherFile, []byte(script), 0700); err != nil {
-		return "", err
+	if p.ctx.GetExecutor().IsRemote() {
+		// Write script via executor for remote hosts
+		cmd := p.ctx.GetExecutor().Command("bash", "-c", fmt.Sprintf("cat > %s && chmod 700 %s", remote.ShellQuote(launcherFile), remote.ShellQuote(launcherFile)))
+		cmd.SetStdin(strings.NewReader(script))
+		if err := cmd.Run(); err != nil {
+			return "", err
+		}
+	} else {
+		if err := os.WriteFile(launcherFile, []byte(script), 0700); err != nil {
+			return "", err
+		}
 	}
 
 	return "bash " + shellQuote(launcherFile), nil
@@ -536,11 +548,13 @@ func (p *Plugin) StartAgentWithOptions(wt *Worktree, agentType AgentType, skipPe
 	return func() tea.Msg {
 		sessionName := tmuxSessionPrefix + sanitizeName(wt.Name)
 
+		executor := p.ctx.GetExecutor()
+
 		// Check if session already exists
-		checkCmd := exec.Command("tmux", "has-session", "-t", sessionName)
+		checkCmd := executor.Command("tmux", "has-session", "-t", sessionName)
 		if checkCmd.Run() == nil {
 			// Session exists - reconnect to it instead of failing
-			paneID := getPaneID(sessionName)
+			paneID := getPaneID(executor, sessionName)
 			return AgentStartedMsg{
 				Epoch:         epoch,
 				WorkspaceName: wt.Name,
@@ -559,29 +573,29 @@ func (p *Plugin) StartAgentWithOptions(wt *Worktree, agentType AgentType, skipPe
 			"-c", wt.Path, // Working directory
 		}
 
-		cmd := exec.Command("tmux", args...)
+		cmd := executor.Command("tmux", args...)
 		if err := cmd.Run(); err != nil {
 			return AgentStartedMsg{Epoch: epoch, Err: fmt.Errorf("create session: %w", err)}
 		}
 
 		// Set history limit for scrollback capture
-		_ = exec.Command("tmux", "set-option", "-t", sessionName, "history-limit",
+		_ = executor.Command("tmux", "set-option", "-t", sessionName, "history-limit",
 			strconv.Itoa(tmuxHistoryLimit)).Run()
 
 		// Set TD_SESSION_ID environment variable for td session tracking
 		tdEnvCmd := fmt.Sprintf("export TD_SESSION_ID=%s", shellQuote(sessionName))
-		_ = exec.Command("tmux", "send-keys", "-t", sessionName, tdEnvCmd, "Enter").Run()
+		_ = executor.Command("tmux", "send-keys", "-t", sessionName, tdEnvCmd, "Enter").Run()
 
 		// Apply environment isolation to prevent conflicts (GOWORK, etc.)
 		envOverrides := BuildEnvOverrides(p.ctx.WorkDir)
 		if envCmd := GenerateSingleEnvCommand(envOverrides); envCmd != "" {
-			_ = exec.Command("tmux", "send-keys", "-t", sessionName, envCmd, "Enter").Run()
+			_ = executor.Command("tmux", "send-keys", "-t", sessionName, envCmd, "Enter").Run()
 		}
 
 		// If worktree has a linked task, start it in td
 		if wt.TaskID != "" {
 			tdStartCmd := fmt.Sprintf("td start %s", wt.TaskID)
-			_ = exec.Command("tmux", "send-keys", "-t", sessionName, tdStartCmd, "Enter").Run()
+			_ = executor.Command("tmux", "send-keys", "-t", sessionName, tdStartCmd, "Enter").Run()
 		}
 
 		// Small delay to ensure env is set
@@ -591,15 +605,15 @@ func (p *Plugin) StartAgentWithOptions(wt *Worktree, agentType AgentType, skipPe
 		agentCmd := p.buildAgentCommand(agentType, wt, skipPerms, prompt)
 
 		// Send the agent command to start it
-		sendCmd := exec.Command("tmux", "send-keys", "-t", sessionName, agentCmd, "Enter")
+		sendCmd := executor.Command("tmux", "send-keys", "-t", sessionName, agentCmd, "Enter")
 		if err := sendCmd.Run(); err != nil {
 			// Try to kill the session if we failed to start the agent
-			_ = exec.Command("tmux", "kill-session", "-t", sessionName).Run()
+			_ = executor.Command("tmux", "kill-session", "-t", sessionName).Run()
 			return AgentStartedMsg{Epoch: epoch, Err: fmt.Errorf("start agent: %w", err)}
 		}
 
 		// Capture pane ID for interactive mode support
-		paneID := getPaneID(sessionName)
+		paneID := getPaneID(executor, sessionName)
 
 		return AgentStartedMsg{
 			Epoch:         epoch,
@@ -616,7 +630,8 @@ func (p *Plugin) AttachToWorktreeDir(wt *Worktree) tea.Cmd {
 	sessionName := tmuxSessionPrefix + sanitizeName(wt.Name)
 
 	// Check if session already exists
-	checkCmd := exec.Command("tmux", "has-session", "-t", sessionName)
+	executor := p.ctx.GetExecutor()
+	checkCmd := executor.Command("tmux", "has-session", "-t", sessionName)
 	if checkCmd.Run() != nil {
 		// Session doesn't exist, create it
 		args := []string{
@@ -625,7 +640,7 @@ func (p *Plugin) AttachToWorktreeDir(wt *Worktree) tea.Cmd {
 			"-s", sessionName, // Session name
 			"-c", wt.Path, // Working directory
 		}
-		cmd := exec.Command("tmux", args...)
+		cmd := executor.Command("tmux", args...)
 		if err := cmd.Run(); err != nil {
 			return func() tea.Msg {
 				return TmuxAttachFinishedMsg{WorkspaceName: wt.Name, Err: fmt.Errorf("create session: %w", err)}
@@ -650,8 +665,8 @@ func (p *Plugin) getTaskContext(taskID string) string {
 		workDir = p.ctx.WorkDir
 	}
 
-	cmd := exec.Command("td", "show", taskID, "--json")
-	cmd.Dir = workDir
+	cmd := p.ctx.GetExecutor().Command("td", "show", taskID, "--json")
+	cmd.SetDir(workDir)
 	output, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -683,13 +698,13 @@ func sanitizeName(name string) string {
 // getPaneID retrieves the tmux pane ID for a session.
 // Returns pane IDs like "%12" which are globally unique and stable.
 // Uses caching to avoid subprocess calls (pane IDs rarely change) (td-c2961e).
-func getPaneID(sessionName string) string {
+func getPaneID(executor remote.Executor, sessionName string) string {
 	// Check cache first
 	if paneID, ok := globalPaneIDCache.get(sessionName); ok {
 		return paneID
 	}
 
-	cmd := exec.Command("tmux", "list-panes", "-t", sessionName, "-F", "#{pane_id}")
+	cmd := executor.Command("tmux", "list-panes", "-t", sessionName, "-F", "#{pane_id}")
 	output, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -1195,7 +1210,7 @@ func (p *Plugin) Approve(wt *Worktree) tea.Cmd {
 		}
 
 		// Send "y" followed by Enter
-		cmd := exec.Command("tmux", "send-keys", "-t", wt.Agent.TmuxSession, "y", "Enter")
+		cmd := p.ctx.GetExecutor().Command("tmux", "send-keys", "-t", wt.Agent.TmuxSession, "y", "Enter")
 		err := cmd.Run()
 
 		return ApproveResultMsg{
@@ -1212,7 +1227,7 @@ func (p *Plugin) Reject(wt *Worktree) tea.Cmd {
 			return RejectResultMsg{WorkspaceName: wt.Name, Err: fmt.Errorf("no agent running")}
 		}
 
-		cmd := exec.Command("tmux", "send-keys", "-t", wt.Agent.TmuxSession, "n", "Enter")
+		cmd := p.ctx.GetExecutor().Command("tmux", "send-keys", "-t", wt.Agent.TmuxSession, "n", "Enter")
 		err := cmd.Run()
 
 		return RejectResultMsg{
@@ -1245,14 +1260,16 @@ func (p *Plugin) SendText(wt *Worktree, text string) tea.Cmd {
 			return SendTextResultMsg{Err: fmt.Errorf("no agent running")}
 		}
 
+		executor := p.ctx.GetExecutor()
+
 		// Use -l to send literal text (no key name lookup)
-		cmd := exec.Command("tmux", "send-keys", "-l", "-t", wt.Agent.TmuxSession, text)
+		cmd := executor.Command("tmux", "send-keys", "-l", "-t", wt.Agent.TmuxSession, text)
 		if err := cmd.Run(); err != nil {
 			return SendTextResultMsg{Err: err}
 		}
 
 		// Send Enter separately
-		cmd = exec.Command("tmux", "send-keys", "-t", wt.Agent.TmuxSession, "Enter")
+		cmd = executor.Command("tmux", "send-keys", "-t", wt.Agent.TmuxSession, "Enter")
 		err := cmd.Run()
 
 		return SendTextResultMsg{
@@ -1289,17 +1306,18 @@ func (p *Plugin) StopAgent(wt *Worktree) tea.Cmd {
 		}
 
 		sessionName := wt.Agent.TmuxSession
+		executor := p.ctx.GetExecutor()
 
 		// Try graceful interrupt first (Ctrl+C)
-		_ = exec.Command("tmux", "send-keys", "-t", sessionName, "C-c").Run()
+		_ = executor.Command("tmux", "send-keys", "-t", sessionName, "C-c").Run()
 
 		// Wait briefly for graceful shutdown
 		time.Sleep(2 * time.Second)
 
 		// Check if still running
-		if sessionExists(sessionName) {
+		if sessionExists(executor, sessionName) {
 			// Force kill
-			_ = exec.Command("tmux", "kill-session", "-t", sessionName).Run()
+			_ = executor.Command("tmux", "kill-session", "-t", sessionName).Run()
 		}
 
 		return AgentStoppedMsg{WorkspaceName: wt.Name}
@@ -1307,8 +1325,8 @@ func (p *Plugin) StopAgent(wt *Worktree) tea.Cmd {
 }
 
 // sessionExists checks if a tmux session exists.
-func sessionExists(name string) bool {
-	cmd := exec.Command("tmux", "has-session", "-t", name)
+func sessionExists(executor remote.Executor, name string) bool {
+	cmd := executor.Command("tmux", "has-session", "-t", name)
 	return cmd.Run() == nil
 }
 
@@ -1338,15 +1356,17 @@ func (p *Plugin) detectOrphanedWorktrees() {
 		}
 		// Check if tmux session exists
 		sessionName := tmuxSessionPrefix + sanitizeName(wt.Name)
-		wt.IsOrphaned = !sessionExists(sessionName)
+		wt.IsOrphaned = !sessionExists(p.ctx.GetExecutor(), sessionName)
 	}
 }
 
 // reconnectAgents finds and reconnects to existing tmux sessions on startup.
 func (p *Plugin) reconnectAgents() tea.Cmd {
 	return func() tea.Msg {
+		executor := p.ctx.GetExecutor()
+
 		// Find existing sidecar-ws-* tmux sessions
-		cmd := exec.Command("tmux", "list-sessions", "-F", "#{session_name}")
+		cmd := executor.Command("tmux", "list-sessions", "-F", "#{session_name}")
 		output, err := cmd.Output()
 		if err != nil {
 			// No tmux server running, that's fine
@@ -1378,7 +1398,7 @@ func (p *Plugin) reconnectAgents() tea.Cmd {
 			}
 
 			// Create agent record
-			paneID := getPaneID(session)
+			paneID := getPaneID(executor, session)
 			agent := &Agent{
 				Type:        AgentClaude, // Default, will be detected from output
 				TmuxSession: session,
@@ -1403,11 +1423,12 @@ func (p *Plugin) reconnectAgents() tea.Cmd {
 
 // Cleanup cleans up tmux sessions, optionally removing them.
 func (p *Plugin) Cleanup(removeSessions bool) error {
+	executor := p.ctx.GetExecutor()
 	for name, agent := range p.agents {
 		if removeSessions {
 			// Only kill sessions we created
 			if p.managedSessions[agent.TmuxSession] {
-				_ = exec.Command("tmux", "kill-session", "-t", agent.TmuxSession).Run()
+				_ = executor.Command("tmux", "kill-session", "-t", agent.TmuxSession).Run()
 				delete(p.managedSessions, agent.TmuxSession)
 				globalPaneCache.remove(agent.TmuxSession)
 				globalActiveRegistry.remove(agent.TmuxSession) // td-018f25
@@ -1420,7 +1441,8 @@ func (p *Plugin) Cleanup(removeSessions bool) error {
 
 // CleanupOrphanedSessions removes sessions that no longer have worktrees.
 func (p *Plugin) CleanupOrphanedSessions() error {
-	cmd := exec.Command("tmux", "list-sessions", "-F", "#{session_name}")
+	executor := p.ctx.GetExecutor()
+	cmd := executor.Command("tmux", "list-sessions", "-F", "#{session_name}")
 	output, err := cmd.Output()
 	if err != nil {
 		return nil // No tmux server
@@ -1441,7 +1463,7 @@ func (p *Plugin) CleanupOrphanedSessions() error {
 		// Use sanitized name lookup since session names are created with sanitizeName()
 		sanitizedName := strings.TrimPrefix(session, tmuxSessionPrefix)
 		if p.findWorktreeBySanitizedName(sanitizedName) == nil {
-			_ = exec.Command("tmux", "kill-session", "-t", session).Run()
+			_ = executor.Command("tmux", "kill-session", "-t", session).Run()
 			delete(p.managedSessions, session)
 			globalPaneCache.remove(session)
 			globalActiveRegistry.remove(session) // td-018f25
@@ -1457,7 +1479,7 @@ func (p *Plugin) validateManagedSessions() tea.Cmd {
 		existing := make(map[string]bool)
 
 		// List all tmux sessions
-		cmd := exec.Command("tmux", "list-sessions", "-F", "#{session_name}")
+		cmd := p.ctx.GetExecutor().Command("tmux", "list-sessions", "-F", "#{session_name}")
 		output, err := cmd.Output()
 		if err != nil {
 			// No tmux server, all sessions are gone

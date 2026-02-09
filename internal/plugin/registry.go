@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/marcus/sidecar/internal/remote"
 )
 
 // Registry manages plugin registration and lifecycle.
@@ -150,6 +151,17 @@ func (r *Registry) Reinit(newWorkDir, newProjectRoot string) []tea.Cmd {
 	// Update context with new working directory and project root
 	r.ctx.WorkDir = newWorkDir
 	r.ctx.ProjectRoot = newProjectRoot
+
+	// Update executor for new project's remote config
+	if r.ctx.Config != nil {
+		proj := r.ctx.Config.Projects.FindProject(newWorkDir)
+		if proj != nil && proj.Remote != nil {
+			rc := proj.Remote
+			r.ctx.Executor = remote.NewSSHExecutor(rc.Host, rc.User, rc.EffectivePort())
+		} else {
+			r.ctx.Executor = remote.NewLocalExecutor()
+		}
+	}
 
 	// Increment epoch to invalidate all pending async messages from previous project
 	r.ctx.Epoch++

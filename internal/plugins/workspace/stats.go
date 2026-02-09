@@ -1,20 +1,21 @@
 package workspace
 
 import (
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/marcus/sidecar/internal/remote"
 )
 
 // loadStats returns a command to load git stats for a worktree.
 func (p *Plugin) loadStats(path string) tea.Cmd {
 	epoch := p.ctx.Epoch // Capture epoch for stale detection
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
 		name := filepath.Base(path)
-		stats, err := computeStats(path)
+		stats, err := computeStats(executor, path)
 		if err != nil {
 			return StatsErrorMsg{WorkspaceName: name, Err: err}
 		}
@@ -23,30 +24,30 @@ func (p *Plugin) loadStats(path string) tea.Cmd {
 }
 
 // computeStats calculates git stats for a worktree.
-func computeStats(workdir string) (*GitStats, error) {
+func computeStats(executor remote.Executor, workdir string) (*GitStats, error) {
 	stats := &GitStats{}
 
 	// Get diff stats (uncommitted changes)
-	if err := getDiffStats(workdir, stats); err != nil {
+	if err := getDiffStats(executor, workdir, stats); err != nil {
 		return nil, err
 	}
 
 	// Get ahead/behind counts (non-fatal: might not have upstream)
-	_ = getAheadBehind(workdir, stats)
+	_ = getAheadBehind(executor, workdir, stats)
 
 	return stats, nil
 }
 
 // getDiffStats computes additions/deletions from git diff.
-func getDiffStats(workdir string, stats *GitStats) error {
+func getDiffStats(executor remote.Executor, workdir string, stats *GitStats) error {
 	// Get stats for both staged and unstaged changes
-	cmd := exec.Command("git", "diff", "--stat", "HEAD")
-	cmd.Dir = workdir
+	cmd := executor.Command("git", "diff", "--stat", "HEAD")
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		// No HEAD yet or other error, try without HEAD
-		cmd = exec.Command("git", "diff", "--stat")
-		cmd.Dir = workdir
+		cmd = executor.Command("git", "diff", "--stat")
+		cmd.SetDir(workdir)
 		output, _ = cmd.Output()
 	}
 
@@ -92,9 +93,9 @@ func getDiffStats(workdir string, stats *GitStats) error {
 }
 
 // getAheadBehind computes ahead/behind counts from upstream.
-func getAheadBehind(workdir string, stats *GitStats) error {
-	cmd := exec.Command("git", "rev-list", "--left-right", "--count", "@{upstream}...HEAD")
-	cmd.Dir = workdir
+func getAheadBehind(executor remote.Executor, workdir string, stats *GitStats) error {
+	cmd := executor.Command("git", "rev-list", "--left-right", "--count", "@{upstream}...HEAD")
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		return err

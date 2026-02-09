@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/marcus/sidecar/internal/app"
+	"github.com/marcus/sidecar/internal/remote"
 )
 
 // fetchPRList runs gh pr list and returns open PRs.
@@ -46,13 +47,14 @@ func (p *Plugin) fetchPRList() tea.Cmd {
 func (p *Plugin) fetchAndCreateWorktree(pr PRListItem) tea.Cmd {
 	workDir := p.ctx.WorkDir
 	dirPrefix := p.ctx.Config != nil && p.ctx.Config.Plugins.Workspace.DirPrefix
+	executor := p.ctx.GetExecutor()
 
 	return func() tea.Msg {
 		branch := pr.Branch
 
 		// Fetch the remote branch
-		fetchCmd := exec.Command("git", "fetch", "origin", branch)
-		fetchCmd.Dir = workDir
+		fetchCmd := executor.Command("git", "fetch", "origin", branch)
+		fetchCmd.SetDir(workDir)
 		if output, err := fetchCmd.CombinedOutput(); err != nil {
 			return FetchPRDoneMsg{Err: fmt.Errorf("git fetch: %s", strings.TrimSpace(string(output)))}
 		}
@@ -69,22 +71,22 @@ func (p *Plugin) fetchAndCreateWorktree(pr PRListItem) tea.Cmd {
 		wtPath := filepath.Join(parentDir, dirName)
 
 		// Create worktree tracking the remote branch
-		addCmd := exec.Command("git", "worktree", "add", "-b", branch, wtPath, "origin/"+branch)
-		addCmd.Dir = workDir
+		addCmd := executor.Command("git", "worktree", "add", "-b", branch, wtPath, "origin/"+branch)
+		addCmd.SetDir(workDir)
 		if output, err := addCmd.CombinedOutput(); err != nil {
 			outStr := strings.TrimSpace(string(output))
 			if strings.Contains(outStr, "already exists") {
 				// Branch exists locally. Try creating worktree without -b.
-				addCmd2 := exec.Command("git", "worktree", "add", wtPath, branch)
-				addCmd2.Dir = workDir
+				addCmd2 := executor.Command("git", "worktree", "add", wtPath, branch)
+				addCmd2.SetDir(workDir)
 				if output2, err2 := addCmd2.CombinedOutput(); err2 != nil {
 					outStr2 := strings.TrimSpace(string(output2))
 					// Worktree already checked out — find and focus it
 					if strings.Contains(outStr2, "already") {
-						existingPath := findWorktreePathForBranch(workDir, branch)
+						existingPath := findWorktreePathForBranch(executor, workDir, branch)
 						if existingPath != "" {
 							_ = savePRURL(existingPath, pr.URL)
-							_ = saveBaseBranch(existingPath, detectDefaultBranch(workDir))
+							_ = saveBaseBranch(existingPath, detectDefaultBranch(executor, workDir))
 						}
 						return FetchPRDoneMsg{AlreadyLocal: true, Branch: branch}
 					}
@@ -92,7 +94,7 @@ func (p *Plugin) fetchAndCreateWorktree(pr PRListItem) tea.Cmd {
 				}
 				// Worktree created from existing local branch
 				_ = savePRURL(wtPath, pr.URL)
-				baseBranch := detectDefaultBranch(workDir)
+				baseBranch := detectDefaultBranch(executor, workDir)
 				_ = saveBaseBranch(wtPath, baseBranch)
 
 				wt := &Worktree{
@@ -114,7 +116,7 @@ func (p *Plugin) fetchAndCreateWorktree(pr PRListItem) tea.Cmd {
 		_ = savePRURL(wtPath, pr.URL)
 
 		// Detect base branch for diff
-		baseBranch := detectDefaultBranch(workDir)
+		baseBranch := detectDefaultBranch(executor, workDir)
 
 		// Persist base branch to .sidecar-base file (non-fatal)
 		_ = saveBaseBranch(wtPath, baseBranch)
@@ -135,9 +137,9 @@ func (p *Plugin) fetchAndCreateWorktree(pr PRListItem) tea.Cmd {
 }
 
 // findWorktreePathForBranch returns the worktree path for a branch, or "" if not found.
-func findWorktreePathForBranch(workDir, branch string) string {
-	cmd := exec.Command("git", "worktree", "list", "--porcelain")
-	cmd.Dir = workDir
+func findWorktreePathForBranch(executor remote.Executor, workDir, branch string) string {
+	cmd := executor.Command("git", "worktree", "list", "--porcelain")
+	cmd.SetDir(workDir)
 	output, err := cmd.Output()
 	if err != nil {
 		return ""

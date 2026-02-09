@@ -1,10 +1,10 @@
 package workspace
 
 import (
-	"os/exec"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/marcus/sidecar/internal/remote"
 )
 
 // Conflict represents a file conflict between worktrees.
@@ -29,8 +29,9 @@ func (p *Plugin) detectConflicts() []Conflict {
 
 	// Build a map of modified files per worktree
 	filesByWorktree := make(map[string][]string)
+	executor := p.ctx.GetExecutor()
 	for _, wt := range p.worktrees {
-		files, err := getModifiedFiles(wt.Path)
+		files, err := getModifiedFiles(executor, wt.Path)
 		if err != nil {
 			p.ctx.Logger.Debug("failed to get modified files",
 				"worktree", wt.Name, "error", err)
@@ -76,15 +77,15 @@ func (p *Plugin) loadConflicts() tea.Cmd {
 
 // getModifiedFiles returns a list of files modified in the worktree.
 // This includes both staged and unstaged changes.
-func getModifiedFiles(workdir string) ([]string, error) {
+func getModifiedFiles(executor remote.Executor, workdir string) ([]string, error) {
 	// Get list of modified files (staged + unstaged) relative to HEAD
-	cmd := exec.Command("git", "diff", "--name-only", "HEAD")
-	cmd.Dir = workdir
+	cmd := executor.Command("git", "diff", "--name-only", "HEAD")
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		// No HEAD yet or other error, try just diff
-		cmd = exec.Command("git", "diff", "--name-only")
-		cmd.Dir = workdir
+		cmd = executor.Command("git", "diff", "--name-only")
+		cmd.SetDir(workdir)
 		output, _ = cmd.Output()
 	}
 
@@ -97,8 +98,8 @@ func getModifiedFiles(workdir string) ([]string, error) {
 	}
 
 	// Also get untracked files that are new
-	cmd = exec.Command("git", "ls-files", "--others", "--exclude-standard")
-	cmd.Dir = workdir
+	cmd = executor.Command("git", "ls-files", "--others", "--exclude-standard")
+	cmd.SetDir(workdir)
 	untrackedOutput, err := cmd.Output()
 	if err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(untrackedOutput)), "\n") {

@@ -3,7 +3,6 @@ package workspace
 import (
 	"fmt"
 	"math"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -353,8 +352,8 @@ func (p *Plugin) executeDelete() tea.Cmd {
 
 	// Kill tmux session if it exists (before deleting worktree)
 	sessionName := tmuxSessionPrefix + sanitizeName(name)
-	if sessionExists(sessionName) {
-		_ = exec.Command("tmux", "kill-session", "-t", sessionName).Run()
+	if sessionExists(p.ctx.GetExecutor(), sessionName) {
+		_ = p.ctx.GetExecutor().Command("tmux", "kill-session", "-t", sessionName).Run()
 	}
 	delete(p.managedSessions, sessionName)
 	globalPaneCache.remove(sessionName)
@@ -373,21 +372,21 @@ func (p *Plugin) executeDelete() tea.Cmd {
 		var warnings []string
 
 		// Delete the worktree first
-		err := doDeleteWorktree(workDir, path, isMissing)
+		err := doDeleteWorktree(p.ctx.GetExecutor(), workDir, path, isMissing)
 		if err != nil {
 			return DeleteDoneMsg{Name: name, Err: err}
 		}
 
 		// Delete local branch if requested
 		if deleteLocal {
-			if branchErr := deleteBranch(workDir, branch); branchErr != nil {
+			if branchErr := deleteBranch(p.ctx.GetExecutor(), workDir, branch); branchErr != nil {
 				warnings = append(warnings, fmt.Sprintf("Local branch: %v", branchErr))
 			}
 		}
 
 		// Delete remote branch if requested
 		if deleteRemote {
-			if remoteErr := deleteRemoteBranchCmd(workDir, branch); remoteErr != nil {
+			if remoteErr := deleteRemoteBranchCmd(p.ctx.GetExecutor(), workDir, branch); remoteErr != nil {
 				warnings = append(warnings, fmt.Sprintf("Remote branch: %v", remoteErr))
 			}
 		}
@@ -584,7 +583,7 @@ func (p *Plugin) handleListKeys(msg tea.KeyMsg) tea.Cmd {
 		p.deleteLocalBranchOpt = wt.IsMissing // Default ON when folder already gone
 		p.deleteRemoteBranchOpt = false
 		p.deleteHasRemote = false
-		p.deleteIsMainBranch = isMainBranch(p.ctx.WorkDir, wt.Branch)
+		p.deleteIsMainBranch = isMainBranch(p.ctx.GetExecutor(), p.ctx.WorkDir, wt.Branch)
 		p.deleteConfirmModal = nil
 		p.deleteConfirmModalWidth = 0
 		if p.deleteIsMainBranch {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/marcus/sidecar/internal/remote"
 )
 
 func TestMergeBaseHashValidation(t *testing.T) {
@@ -77,7 +79,7 @@ func TestGetUnpushedCommits_EmptyInputs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := getUnpushedCommits(tt.workdir, tt.remoteBranch)
+			result := getUnpushedCommits(remote.NewLocalExecutor(), tt.workdir, tt.remoteBranch)
 			if result != nil {
 				t.Errorf("expected nil, got %v", result)
 			}
@@ -90,7 +92,7 @@ func TestGetUnpushedCommits_InvalidRemote(t *testing.T) {
 	exec.Command("git", "init").Dir = tmpDir
 	exec.Command("git", "init").Run()
 	
-	result := getUnpushedCommits(tmpDir, "nonexistent/branch")
+	result := getUnpushedCommits(remote.NewLocalExecutor(), tmpDir, "nonexistent/branch")
 	if result != nil {
 		t.Errorf("expected nil for invalid remote, got %v", result)
 	}
@@ -134,7 +136,7 @@ func TestGetUnpushedCommits_Integration(t *testing.T) {
 	}
 	
 	// Get unpushed commits
-	unpushed := getUnpushedCommits(tmpDir, "origin/main")
+	unpushed := getUnpushedCommits(remote.NewLocalExecutor(), tmpDir, "origin/main")
 	if unpushed == nil {
 		t.Fatal("expected non-nil map")
 	}
@@ -164,7 +166,7 @@ func TestGetUnpushedCommits_AllPushed(t *testing.T) {
 	// Remote branch points to HEAD (all pushed)
 	run("branch", "origin/main")
 	
-	unpushed := getUnpushedCommits(tmpDir, "origin/main")
+	unpushed := getUnpushedCommits(remote.NewLocalExecutor(), tmpDir, "origin/main")
 	if unpushed == nil {
 		t.Fatal("expected empty map, got nil")
 	}
@@ -204,7 +206,7 @@ func TestGetWorktreeCommits_Integration(t *testing.T) {
 	}
 	
 	// Test: get commits comparing to main
-	commits, err := getWorktreeCommits(tmpDir, "main")
+	commits, err := getWorktreeCommits(remote.NewLocalExecutor(), tmpDir, "main")
 	if err != nil {
 		t.Fatalf("getWorktreeCommits failed: %v", err)
 	}
@@ -251,7 +253,7 @@ func TestGetWorktreeCommits_WithRemoteTracking(t *testing.T) {
 	run("add", "test.txt")
 	run("commit", "-m", "commit2")
 	
-	commits, err := getWorktreeCommits(tmpDir, "main")
+	commits, err := getWorktreeCommits(remote.NewLocalExecutor(), tmpDir, "main")
 	if err != nil {
 		t.Fatalf("getWorktreeCommits failed: %v", err)
 	}

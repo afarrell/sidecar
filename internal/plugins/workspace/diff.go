@@ -1,10 +1,10 @@
 package workspace
 
 import (
-	"os/exec"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/marcus/sidecar/internal/remote"
 )
 
 // loadSelectedDiff returns a command to load diff for the selected worktree.
@@ -28,8 +28,9 @@ func (p *Plugin) loadSelectedDiff() tea.Cmd {
 // loadDiff returns a command to load diff for a worktree.
 func (p *Plugin) loadDiff(path, name string) tea.Cmd {
 	epoch := p.ctx.Epoch // Capture epoch for stale detection
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
-		content, raw, err := getDiff(path)
+		content, raw, err := getDiff(executor, path)
 		if err != nil {
 			return DiffErrorMsg{WorkspaceName: name, Err: err}
 		}
@@ -38,15 +39,15 @@ func (p *Plugin) loadDiff(path, name string) tea.Cmd {
 }
 
 // getDiff returns the diff for a worktree.
-func getDiff(workdir string) (content, raw string, err error) {
+func getDiff(executor remote.Executor, workdir string) (content, raw string, err error) {
 	// Get combined staged and unstaged diff
-	cmd := exec.Command("git", "diff", "HEAD")
-	cmd.Dir = workdir
+	cmd := executor.Command("git", "diff", "HEAD")
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		// No HEAD yet, try just staged/unstaged
-		cmd = exec.Command("git", "diff")
-		cmd.Dir = workdir
+		cmd = executor.Command("git", "diff")
+		cmd.SetDir(workdir)
 		output, _ = cmd.Output()
 	}
 
@@ -61,14 +62,14 @@ func getDiff(workdir string) (content, raw string, err error) {
 
 
 // getDiffStatFromBase returns the --stat output compared to the base branch.
-func getDiffStatFromBase(workdir, baseBranch string) (string, error) {
+func getDiffStatFromBase(executor remote.Executor, workdir, baseBranch string) (string, error) {
 	if baseBranch == "" {
-		baseBranch = detectDefaultBranch(workdir)
+		baseBranch = detectDefaultBranch(executor, workdir)
 	}
 
 	// Try to find merge-base first
-	mbCmd := exec.Command("git", "merge-base", baseBranch, "HEAD")
-	mbCmd.Dir = workdir
+	mbCmd := executor.Command("git", "merge-base", baseBranch, "HEAD")
+	mbCmd.SetDir(workdir)
 	mbOutput, err := mbCmd.Output()
 
 	var args []string
@@ -83,8 +84,8 @@ func getDiffStatFromBase(workdir, baseBranch string) (string, error) {
 		args = []string{"diff", "--stat", baseBranch + "..HEAD"}
 	}
 
-	cmd := exec.Command("git", args...)
-	cmd.Dir = workdir
+	cmd := executor.Command("git", args...)
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -123,9 +124,10 @@ func (p *Plugin) loadCommitStatus(wt *Worktree) tea.Cmd {
 	name := wt.Name
 	path := wt.Path
 	baseBranch := wt.BaseBranch
+	executor := p.ctx.GetExecutor()
 
 	return func() tea.Msg {
-		commits, err := getWorktreeCommits(path, baseBranch)
+		commits, err := getWorktreeCommits(executor, path, baseBranch)
 		if err != nil {
 			return CommitStatusLoadedMsg{Epoch: epoch, WorkspaceName: name, Err: err}
 		}
@@ -134,25 +136,25 @@ func (p *Plugin) loadCommitStatus(wt *Worktree) tea.Cmd {
 }
 
 // getWorktreeCommits returns commits unique to this branch vs base branch with status.
-func getWorktreeCommits(workdir, baseBranch string) ([]CommitStatusInfo, error) {
+func getWorktreeCommits(executor remote.Executor, workdir, baseBranch string) ([]CommitStatusInfo, error) {
 	// If baseBranch is empty, detect the default branch
 	if baseBranch == "" {
-		baseBranch = detectDefaultBranch(workdir)
+		baseBranch = detectDefaultBranch(executor, workdir)
 	}
 
 	// Try to get commits comparing against base branch
-	output, err := tryGitLog(workdir, baseBranch)
+	output, err := tryGitLog(executor, workdir, baseBranch)
 	if err != nil {
 		// Try origin/baseBranch
-		output, err = tryGitLog(workdir, "origin/"+baseBranch)
+		output, err = tryGitLog(executor, workdir, "origin/"+baseBranch)
 	}
 	if err != nil {
 		// Last resort: detect default branch fresh (in case baseBranch was stale/wrong)
-		detected := detectDefaultBranch(workdir)
+		detected := detectDefaultBranch(executor, workdir)
 		if detected != baseBranch {
-			output, err = tryGitLog(workdir, detected)
+			output, err = tryGitLog(executor, workdir, detected)
 			if err != nil {
-				output, err = tryGitLog(workdir, "origin/"+detected)
+				output, err = tryGitLog(executor, workdir, "origin/"+detected)
 			}
 		}
 	}
@@ -167,8 +169,8 @@ func getWorktreeCommits(workdir, baseBranch string) ([]CommitStatusInfo, error) 
 	}
 
 	// Get remote tracking branch and find unpushed commits in one batch call
-	remoteBranch := getRemoteTrackingBranch(workdir)
-	unpushed := getUnpushedCommits(workdir, remoteBranch)
+	remoteBranch := getRemoteTrackingBranch(executor, workdir)
+	unpushed := getUnpushedCommits(executor, workdir, remoteBranch)
 
 	var commits []CommitStatusInfo
 	for _, line := range lines {
@@ -196,18 +198,18 @@ func getWorktreeCommits(workdir, baseBranch string) ([]CommitStatusInfo, error) 
 }
 
 // tryGitLog attempts to get commit log comparing HEAD to a base ref.
-func tryGitLog(workdir, baseRef string) ([]byte, error) {
-	cmd := exec.Command("git", "log", baseRef+"..HEAD", "--oneline", "--format=%h|%s")
-	cmd.Dir = workdir
+func tryGitLog(executor remote.Executor, workdir, baseRef string) ([]byte, error) {
+	cmd := executor.Command("git", "log", baseRef+"..HEAD", "--oneline", "--format=%h|%s")
+	cmd.SetDir(workdir)
 	return cmd.Output()
 }
 
 // detectDefaultBranch detects the default branch for a repository.
 // Checks remote HEAD first, then falls back to common names.
-func detectDefaultBranch(workdir string) string {
+func detectDefaultBranch(executor remote.Executor, workdir string) string {
 	// Try to get the remote HEAD (most reliable)
-	cmd := exec.Command("git", "symbolic-ref", "refs/remotes/origin/HEAD")
-	cmd.Dir = workdir
+	cmd := executor.Command("git", "symbolic-ref", "refs/remotes/origin/HEAD")
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err == nil {
 		// Output is like "refs/remotes/origin/main"
@@ -219,8 +221,8 @@ func detectDefaultBranch(workdir string) string {
 
 	// Fallback: check which common branch exists
 	for _, branch := range []string{"main", "master"} {
-		cmd := exec.Command("git", "rev-parse", "--verify", branch)
-		cmd.Dir = workdir
+		cmd := executor.Command("git", "rev-parse", "--verify", branch)
+		cmd.SetDir(workdir)
 		if err := cmd.Run(); err == nil {
 			return branch
 		}
@@ -232,17 +234,17 @@ func detectDefaultBranch(workdir string) string {
 
 // resolveBaseBranch returns the worktree's BaseBranch if set,
 // otherwise detects the default branch from the worktree's repo.
-func resolveBaseBranch(wt *Worktree) string {
+func resolveBaseBranch(executor remote.Executor, wt *Worktree) string {
 	if wt.BaseBranch != "" {
 		return wt.BaseBranch
 	}
-	return detectDefaultBranch(wt.Path)
+	return detectDefaultBranch(executor, wt.Path)
 }
 
 // getRemoteTrackingBranch returns the remote tracking branch for HEAD.
-func getRemoteTrackingBranch(workdir string) string {
-	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
-	cmd.Dir = workdir
+func getRemoteTrackingBranch(executor remote.Executor, workdir string) string {
+	cmd := executor.Command("git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -252,12 +254,12 @@ func getRemoteTrackingBranch(workdir string) string {
 
 // getUnpushedCommits returns a set of short commit hashes that are in HEAD but not
 // in the remote tracking branch. Uses a single git call instead of per-commit checks.
-func getUnpushedCommits(workdir, remoteBranch string) map[string]bool {
+func getUnpushedCommits(executor remote.Executor, workdir, remoteBranch string) map[string]bool {
 	if remoteBranch == "" || workdir == "" {
 		return nil
 	}
-	cmd := exec.Command("git", "log", remoteBranch+"..HEAD", "--format=%h")
-	cmd.Dir = workdir
+	cmd := executor.Command("git", "log", remoteBranch+"..HEAD", "--format=%h")
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil

@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/marcus/sidecar/internal/app"
+	"github.com/marcus/sidecar/internal/remote"
 	"github.com/marcus/sidecar/internal/tdroot"
 )
 
@@ -102,8 +103,8 @@ func findMainWorktreeFromDeleted(deletedPath string) string {
 
 // listWorktrees parses git worktree list --porcelain output.
 func (p *Plugin) listWorktrees() ([]*Worktree, error) {
-	cmd := exec.Command("git", "worktree", "list", "--porcelain")
-	cmd.Dir = p.ctx.WorkDir
+	cmd := p.ctx.GetExecutor().Command("git", "worktree", "list", "--porcelain")
+	cmd.SetDir(p.ctx.WorkDir)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list: %w", err)
@@ -136,7 +137,7 @@ func (p *Plugin) listWorktrees() ([]*Worktree, error) {
 
 		if wt.IsMissing {
 			// If branch is also gone, auto-prune and exclude from list
-			if !branchExists(p.ctx.WorkDir, wt.Branch) {
+			if !branchExists(p.ctx.GetExecutor(), p.ctx.WorkDir, wt.Branch) {
 				needsPrune = true
 				continue // exclude from returned list
 			}
@@ -147,7 +148,7 @@ func (p *Plugin) listWorktrees() ([]*Worktree, error) {
 	}
 
 	if needsPrune {
-		_ = doWorktreePrune(p.ctx.WorkDir)
+		_ = doWorktreePrune(p.ctx.GetExecutor(), p.ctx.WorkDir)
 	}
 
 	return filtered, nil
@@ -276,9 +277,9 @@ func (p *Plugin) doCreateWorktree(name, baseBranch, taskID, taskTitle string, ag
 	wtPath := filepath.Join(parentDir, dirName)
 
 	// Create worktree with new branch (branch name stays simple, just the user-provided name)
-	args := []string{"worktree", "add", "-b", name, wtPath, baseBranch}
-	cmd := exec.Command("git", args...)
-	cmd.Dir = p.ctx.WorkDir
+	gitArgs := []string{"worktree", "add", "-b", name, wtPath, baseBranch}
+	cmd := p.ctx.GetExecutor().Command("git", gitArgs...)
+	cmd.SetDir(p.ctx.WorkDir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("git worktree add: %s: %w", strings.TrimSpace(string(output)), err)
 	}
@@ -307,7 +308,7 @@ func (p *Plugin) doCreateWorktree(name, baseBranch, taskID, taskTitle string, ag
 	// Determine actual base branch name
 	actualBase := baseBranch
 	if baseBranch == "HEAD" {
-		if b, err := getCurrentBranch(p.ctx.WorkDir); err == nil {
+		if b, err := getCurrentBranch(p.ctx.GetExecutor(), p.ctx.WorkDir); err == nil {
 			actualBase = b
 		}
 	}
@@ -346,21 +347,21 @@ func (p *Plugin) doCreateWorktree(name, baseBranch, taskID, taskTitle string, ag
 
 // doDeleteWorktree removes a worktree. When isMissing is true, uses prune
 // instead of remove since the directory no longer exists on disk.
-func doDeleteWorktree(workDir, path string, isMissing bool) error {
+func doDeleteWorktree(executor remote.Executor, workDir, path string, isMissing bool) error {
 	if isMissing {
-		return doWorktreePrune(workDir)
+		return doWorktreePrune(executor, workDir)
 	}
 
 	// First try without force
-	cmd := exec.Command("git", "worktree", "remove", path)
-	cmd.Dir = workDir
+	cmd := executor.Command("git", "worktree", "remove", path)
+	cmd.SetDir(workDir)
 	if err := cmd.Run(); err == nil {
 		return nil
 	}
 
 	// If that fails, try with force
-	cmd = exec.Command("git", "worktree", "remove", "--force", path)
-	cmd.Dir = workDir
+	cmd = executor.Command("git", "worktree", "remove", "--force", path)
+	cmd.SetDir(workDir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree remove: %s: %w", strings.TrimSpace(string(output)), err)
 	}
@@ -378,14 +379,15 @@ func (p *Plugin) pushSelected() tea.Cmd {
 	path := wt.Path
 	branch := wt.Branch
 
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
-		err := doPush(path, branch, false, true)
+		err := doPush(executor, path, branch, false, true)
 		return PushDoneMsg{WorkspaceName: name, Err: err}
 	}
 }
 
 // doPush pushes a branch to remote.
-func doPush(workdir, branch string, force, setUpstream bool) error {
+func doPush(executor remote.Executor, workdir, branch string, force, setUpstream bool) error {
 	args := []string{"push"}
 	if force {
 		args = append(args, "--force-with-lease")
@@ -394,8 +396,8 @@ func doPush(workdir, branch string, force, setUpstream bool) error {
 		args = append(args, "-u", "origin", branch)
 	}
 
-	cmd := exec.Command("git", args...)
-	cmd.Dir = workdir
+	cmd := executor.Command("git", args...)
+	cmd.SetDir(workdir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git push: %s: %w", strings.TrimSpace(string(output)), err)
 	}
@@ -403,9 +405,9 @@ func doPush(workdir, branch string, force, setUpstream bool) error {
 }
 
 // getCurrentBranch returns the current branch name.
-func getCurrentBranch(workdir string) (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
-	cmd.Dir = workdir
+func getCurrentBranch(executor remote.Executor, workdir string) (string, error) {
+	cmd := executor.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -414,9 +416,9 @@ func getCurrentBranch(workdir string) (string, error) {
 }
 
 // checkRemoteBranchExists checks if a remote branch exists for the given branch name.
-func checkRemoteBranchExists(workdir, branch string) bool {
-	cmd := exec.Command("git", "ls-remote", "--heads", "origin", branch)
-	cmd.Dir = workdir
+func checkRemoteBranchExists(executor remote.Executor, workdir, branch string) bool {
+	cmd := executor.Command("git", "ls-remote", "--heads", "origin", branch)
+	cmd.SetDir(workdir)
 	output, err := cmd.Output()
 	if err != nil {
 		return false
@@ -425,16 +427,16 @@ func checkRemoteBranchExists(workdir, branch string) bool {
 }
 
 // branchExists checks if a local branch exists using git rev-parse.
-func branchExists(workdir, branch string) bool {
-	cmd := exec.Command("git", "rev-parse", "--verify", "refs/heads/"+branch)
-	cmd.Dir = workdir
+func branchExists(executor remote.Executor, workdir, branch string) bool {
+	cmd := executor.Command("git", "rev-parse", "--verify", "refs/heads/"+branch)
+	cmd.SetDir(workdir)
 	return cmd.Run() == nil
 }
 
 // doWorktreePrune runs git worktree prune to clean up stale worktree references.
-func doWorktreePrune(workDir string) error {
-	cmd := exec.Command("git", "worktree", "prune")
-	cmd.Dir = workDir
+func doWorktreePrune(executor remote.Executor, workDir string) error {
+	cmd := executor.Command("git", "worktree", "prune")
+	cmd.SetDir(workDir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree prune: %s: %w", strings.TrimSpace(string(output)), err)
 	}
@@ -444,25 +446,25 @@ func doWorktreePrune(workDir string) error {
 // isMainBranch returns true if the given branch is the repository's primary branch
 // (e.g., main, master). This is used as a universal guard to prevent accidental
 // deletion of the main branch.
-func isMainBranch(workdir, branch string) bool {
-	return branch == detectDefaultBranch(workdir)
+func isMainBranch(executor remote.Executor, workdir, branch string) bool {
+	return branch == detectDefaultBranch(executor, workdir)
 }
 
 // deleteBranch deletes a local branch, trying safe delete first then force.
-func deleteBranch(workdir, branch string) error {
-	if isMainBranch(workdir, branch) {
+func deleteBranch(executor remote.Executor, workdir, branch string) error {
+	if isMainBranch(executor, workdir, branch) {
 		return fmt.Errorf("refusing to delete main branch %q", branch)
 	}
 	// Try safe delete first
-	cmd := exec.Command("git", "branch", "-d", branch)
-	cmd.Dir = workdir
+	cmd := executor.Command("git", "branch", "-d", branch)
+	cmd.SetDir(workdir)
 	if err := cmd.Run(); err == nil {
 		return nil
 	}
 
 	// Try force delete
-	cmd = exec.Command("git", "branch", "-D", branch)
-	cmd.Dir = workdir
+	cmd = executor.Command("git", "branch", "-D", branch)
+	cmd.SetDir(workdir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("delete branch: %s: %w", strings.TrimSpace(string(output)), err)
 	}
@@ -470,12 +472,12 @@ func deleteBranch(workdir, branch string) error {
 }
 
 // deleteRemoteBranchCmd deletes the remote branch from origin.
-func deleteRemoteBranchCmd(workdir, branch string) error {
-	if isMainBranch(workdir, branch) {
+func deleteRemoteBranchCmd(executor remote.Executor, workdir, branch string) error {
+	if isMainBranch(executor, workdir, branch) {
 		return fmt.Errorf("refusing to delete remote main branch %q", branch)
 	}
-	cmd := exec.Command("git", "push", "origin", "--delete", branch)
-	cmd.Dir = workdir
+	cmd := executor.Command("git", "push", "origin", "--delete", branch)
+	cmd.SetDir(workdir)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		outputStr := string(output)
@@ -492,8 +494,9 @@ func deleteRemoteBranchCmd(workdir, branch string) error {
 
 // checkRemoteBranch returns a command to check if a remote branch exists.
 func (p *Plugin) checkRemoteBranch(wt *Worktree) tea.Cmd {
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
-		exists := checkRemoteBranchExists(p.ctx.WorkDir, wt.Branch)
+		exists := checkRemoteBranchExists(executor, p.ctx.WorkDir, wt.Branch)
 		return RemoteCheckDoneMsg{
 			WorkspaceName: wt.Name,
 			Branch:        wt.Branch,
@@ -504,9 +507,10 @@ func (p *Plugin) checkRemoteBranch(wt *Worktree) tea.Cmd {
 
 // loadBranches returns a command to fetch all local branches.
 func (p *Plugin) loadBranches() tea.Cmd {
+	executor := p.ctx.GetExecutor()
 	return func() tea.Msg {
-		cmd := exec.Command("git", "branch", "--format=%(refname:short)")
-		cmd.Dir = p.ctx.WorkDir
+		cmd := executor.Command("git", "branch", "--format=%(refname:short)")
+		cmd.SetDir(p.ctx.WorkDir)
 		output, err := cmd.Output()
 		if err != nil {
 			return BranchListMsg{Err: fmt.Errorf("git branch: %w", err)}

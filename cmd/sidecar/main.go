@@ -28,6 +28,7 @@ import (
 	"github.com/marcus/sidecar/internal/features"
 	"github.com/marcus/sidecar/internal/keymap"
 	"github.com/marcus/sidecar/internal/plugin"
+	"github.com/marcus/sidecar/internal/remote"
 	"github.com/marcus/sidecar/internal/plugins/conversations"
 	"github.com/marcus/sidecar/internal/plugins/filebrowser"
 	"github.com/marcus/sidecar/internal/plugins/gitstatus"
@@ -142,6 +143,15 @@ func main() {
 	km := keymap.NewRegistry()
 	keymap.RegisterDefaults(km)
 
+	// Create executor based on project config
+	executor, pool := createExecutor(cfg, workDir, logger)
+	if pool != nil {
+		if err := pool.Warmup(); err != nil {
+			logger.Warn("SSH connection warmup failed", "err", err)
+		}
+		defer pool.CloseAll()
+	}
+
 	// Create plugin context with keymap for dynamic binding registration
 	pluginCtx := &plugin.Context{
 		WorkDir:     workDir,
@@ -152,6 +162,7 @@ func main() {
 		EventBus:    dispatcher,
 		Logger:      logger,
 		Keymap:      km,
+		Executor:    executor,
 	}
 
 	// Detect adapters
@@ -277,6 +288,23 @@ func init() {
 func openLogFile() (*os.File, error) {
 	logPath := filepath.Join(filepath.Dir(config.ConfigPath()), "debug.log")
 	return os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+}
+
+// createExecutor builds the appropriate executor for the current project.
+// Returns a pool if SSH is configured (caller should Warmup and defer CloseAll).
+func createExecutor(cfg *config.Config, workDir string, logger *slog.Logger) (remote.Executor, *remote.Pool) {
+	proj := cfg.Projects.FindProject(workDir)
+	if proj == nil || proj.Remote == nil {
+		return remote.NewLocalExecutor(), nil
+	}
+
+	rc := proj.Remote
+	port := rc.EffectivePort()
+	logger.Info("using remote executor", "host", rc.Host, "user", rc.User, "port", port)
+
+	pool := remote.NewPool(rc.Host, rc.User, port)
+	executor := remote.NewSSHExecutor(rc.Host, rc.User, port)
+	return executor, pool
 }
 
 // applyFeatureOverrides applies CLI feature flag overrides.

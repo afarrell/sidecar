@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/marcus/sidecar/internal/plugin"
+	"github.com/marcus/sidecar/internal/remote"
 )
 
 func TestSanitizeName(t *testing.T) {
@@ -833,7 +836,7 @@ func TestWriteAgentLauncher(t *testing.T) {
 	// Test that launcher scripts are created correctly for complex prompts
 	tmpDir := t.TempDir()
 
-	p := &Plugin{}
+	p := &Plugin{ctx: &plugin.Context{Executor: remote.NewLocalExecutor()}}
 
 	tests := []struct {
 		name      string

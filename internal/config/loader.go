@@ -50,9 +50,10 @@ type rawProjectsConfig struct {
 }
 
 type rawProjectConfig struct {
-	Name  string       `json:"name"`
-	Path  string       `json:"path"`
-	Theme *ThemeConfig `json:"theme,omitempty"`
+	Name   string        `json:"name"`
+	Path   string        `json:"path"`
+	Theme  *ThemeConfig  `json:"theme,omitempty"`
+	Remote *RemoteConfig `json:"remote,omitempty"`
 }
 
 type rawPluginsConfig struct {
@@ -127,8 +128,11 @@ func LoadFrom(path string) (*Config, error) {
 	// Expand paths in project list and warn if path doesn't exist
 	for i := range cfg.Projects.List {
 		cfg.Projects.List[i].Path = ExpandPath(cfg.Projects.List[i].Path)
-		if _, err := os.Stat(cfg.Projects.List[i].Path); os.IsNotExist(err) {
-			slog.Warn("project path not found", "name", cfg.Projects.List[i].Name, "path", cfg.Projects.List[i].Path)
+		// Only stat local projects — remote paths live on the remote host
+		if cfg.Projects.List[i].Remote == nil {
+			if _, err := os.Stat(cfg.Projects.List[i].Path); os.IsNotExist(err) {
+				slog.Warn("project path not found", "name", cfg.Projects.List[i].Name, "path", cfg.Projects.List[i].Path)
+			}
 		}
 	}
 
