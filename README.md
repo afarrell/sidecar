@@ -34,6 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/marcus/sidecar/main/scripts/setup.s
 
 - macOS, Linux, or WSL
 - Go 1.21+ (only if building from source)
+- tmux (required for Workspace plugin features; other plugins work without it)
 
 ## Quick Start
 

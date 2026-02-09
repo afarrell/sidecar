@@ -47,7 +47,21 @@ You're working on a feature when a critical bug report arrives. Press `n`, creat
 
 **Required:**
 - Git 2.25+ (for worktree support)
-- Tmux 3.0+ (for agent session management)
+- tmux 3.0+ (for agent session management and output preview)
+
+**Why tmux?** The Workspace plugin uses tmux for:
+- **Real-time output preview** - Polls shell output every ~300ms to show in preview pane
+- **Interactive mode** - Send input to shells without manual attachment
+- **Multi-session management** - Track multiple workspaces simultaneously
+
+These features require tmux's CLI scriptability (`capture-pane`, `send-keys`, `display-message`). Other multiplexers like Zellij are designed for interactive use and don't provide the necessary automation APIs.
+
+**Note**: You can use Zellij or other multiplexers for your own terminal work - Sidecar only uses tmux internally for workspace features. Other Sidecar plugins (Git, Files, TD, Conversations) don't require tmux at all.
+
+Install tmux:
+- **macOS**: `brew install tmux`
+- **Ubuntu/Debian**: `apt install tmux`
+- **Fedora**: `dnf install tmux`
 
 **Optional (for specific features):**
 - `gh` CLI (for GitHub PR creation in merge workflow)

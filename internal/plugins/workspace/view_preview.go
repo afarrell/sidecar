@@ -97,14 +97,16 @@ func (p *Plugin) renderWelcomeGuide(width, height int) string {
 
 	// Check if tmux is installed
 	if !isTmuxInstalled() {
-		lines = append(lines, warningStyle.Render("⚠ tmux Required"))
+		lines = append(lines, warningStyle.Render("⚠ tmux Required for Workspace Features"))
 		lines = append(lines, "")
-		lines = append(lines, dimText("Workspaces and shell sessions require tmux to be installed."))
+		lines = append(lines, dimText("Workspaces need tmux for output preview and interactive sessions."))
+		lines = append(lines, dimText("(Other Sidecar plugins work without tmux)"))
 		lines = append(lines, "")
 		lines = append(lines, sectionStyle.Render("Install tmux:"))
 		lines = append(lines, dimText("  "+getTmuxInstallInstructions()))
 		lines = append(lines, "")
-		lines = append(lines, dimText("After installing, restart sidecar to use this feature."))
+		lines = append(lines, dimText("You can still use Zellij or other multiplexers for your own work."))
+		lines = append(lines, dimText("After installing tmux, restart sidecar to enable workspace features."))
 		return strings.Join(lines, "\n")
 	}
 
@@ -612,14 +614,16 @@ func (p *Plugin) renderShellPrimer(width, height int) string {
 
 	// Check if tmux is installed
 	if !isTmuxInstalled() {
-		lines = append(lines, warningStyle.Render("⚠ tmux Required"))
+		lines = append(lines, warningStyle.Render("⚠ tmux Required for Workspace Features"))
 		lines = append(lines, "")
 		lines = append(lines, dimText("The project shell requires tmux to be installed."))
+		lines = append(lines, dimText("(Other Sidecar plugins work without tmux)"))
 		lines = append(lines, "")
 		lines = append(lines, sectionStyle.Render("Install tmux:"))
 		lines = append(lines, dimText("  "+getTmuxInstallInstructions()))
 		lines = append(lines, "")
-		lines = append(lines, dimText("After installing, restart sidecar to use this feature."))
+		lines = append(lines, dimText("You can still use Zellij or other multiplexers for your own work."))
+		lines = append(lines, dimText("After installing tmux, restart sidecar to enable workspace features."))
 		return strings.Join(lines, "\n")
 	}
 
